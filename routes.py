@@ -16,10 +16,28 @@ from flask import Blueprint, jsonify, request
 
 from config import OPENAI_API_KEY, SCORING_WEIGHTS, save_weights
 from config import ADMIN_HASH
-from personalities import PERSONALITIES
+from personalities import (
+    PERSONALITIES,
+    SERIES_PERSONALITIES,
+    TRAINING_PERSONALITIES,
+    build_series_personality_key,
+)
 from session_store import load_all_sessions, load_session, save_session, sessions
 
 routes_bp = Blueprint("routes", __name__)
+
+
+def _personality_display_profile(personality_key: str) -> dict[str, str]:
+    """Return display-safe personality metadata for reports and admin tables."""
+    profile = PERSONALITIES.get(personality_key)
+    if profile:
+        return profile
+
+    label = personality_key.replace("_", " ").title() if personality_key else "Unknown"
+    return {
+        "name": label,
+        "stone_english": "Unknown",
+    }
 
 # ---------------------------------------------------------------------------
 # Change 4 — patch the HTML_PAGE imported from mas4 at runtime
@@ -220,7 +238,7 @@ def index():
             "difficulty": v["difficulty"],
             "budget": v["budget"],
         }
-        for k, v in PERSONALITIES.items()
+        for k, v in TRAINING_PERSONALITIES.items()
     }
     personalities_json = json.dumps(personalities_data, ensure_ascii=False)
     html = _HTML_PAGE.replace("###PERSONALITIES_DATA###", personalities_json)
@@ -236,10 +254,15 @@ def create_session():
         trainee_name = data.get("trainee_name", "Unknown")
         device_id = data.get("device_id", "unknown_device")
         group_id = data.get("group_id")          # Links the 3 calls of one session group
-        call_num = int(data.get("call_num", 1))  # 1, 2, or 3
+        try:
+            call_num = int(data.get("call_num", 1))  # 1, 2, or 3
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "Invalid call number"}), 400
 
-        if personality_key not in PERSONALITIES:
+        if personality_key not in TRAINING_PERSONALITIES:
             return jsonify({"success": False, "error": "Invalid personality"})
+        if call_num not in (1, 2, 3):
+            return jsonify({"success": False, "error": "Call number must be 1, 2, or 3"}), 400
 
         session_id = str(uuid.uuid4())[:8]
 
@@ -284,8 +307,10 @@ def create_session():
                 "success": True,
                 "session_id": session_id,
                 "ephemeral_key": ephemeral_key,
-                "system_prompt": PERSONALITIES[personality_key]["system_prompt"],
-                "voice": PERSONALITIES[personality_key].get("voice", "alloy"),
+                "system_prompt": SERIES_PERSONALITIES[
+                    build_series_personality_key(personality_key, call_num)
+                ]["system_prompt"],
+                "voice": TRAINING_PERSONALITIES[personality_key].get("voice", "alloy"),
             }
         )
 
@@ -311,11 +336,13 @@ def get_admin_sessions():
             if not is_admin and filter_device_id and session_device_id != filter_device_id:
                 continue
 
+            personality = _personality_display_profile(session.get("personality", ""))
+
             item: dict = {
                 "session_id": sid,
                 "trainee_name": session.get("trainee_name", "Unknown"),
-                "personality": PERSONALITIES[session["personality"]]["name"],
-                "stone": PERSONALITIES[session["personality"]]["stone_english"],
+                "personality": personality["name"],
+                "stone": personality["stone_english"],
                 "status": session.get("status", "unknown"),
                 "created_at": session.get("created_at", ""),
                 "duration": session.get("duration", 0),
@@ -436,11 +463,12 @@ def list_reports():
                 continue
 
             duration = session.get("duration", 0)
+            personality = _personality_display_profile(session.get("personality", ""))
             reports.append(
                 {
                     "session_id": sid,
                     "trainee_name": session.get("trainee_name", "Unknown"),
-                    "personality": PERSONALITIES[session["personality"]]["name"],
+                    "personality": personality["name"],
                     "score": int(session["grading"].get("overall_score", 0)),
                     "date": session.get("created_at", "")[:10],
                     "duration": f"{duration // 60}m {duration % 60}s",

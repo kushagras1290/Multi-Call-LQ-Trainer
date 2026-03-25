@@ -1884,6 +1884,7 @@
         const TOTAL_CALLS = 3;
         let sessionGroup = []; // [{callNumber, sessionId, personality, score, grade, pdfUrl}]
         let sessionGroupId = null; // Shared ID linking all 3 calls in one group
+        let seriesPersonalityKey = null; // Randomized on call 1 and reused for calls 2 and 3
         let selectedMode = 'voice'; // Auto-select voice mode
         let sessionId = null;
         let sessionStartTime = null;
@@ -1954,6 +1955,37 @@
             
             updateStartButton();
         }
+
+        function getPersonalityLabel(personalityKey) {
+            const profile = personalities[personalityKey];
+            if (!profile) return personalityKey || 'Customer';
+            return `${profile.stone_english} (${profile.name})`;
+        }
+
+        function chooseSeriesPersonality() {
+            const pool = selectedDifficulty === 'amateur' ? amateurPersonalities : proPersonalities;
+            const lastSelected = sessionStorage.getItem('lastSelectedPersonality');
+
+            let availablePool = pool;
+            if (lastSelected && pool.includes(lastSelected) && pool.length > 1) {
+                availablePool = pool.filter(p => p !== lastSelected);
+                console.log(`🚫 Filtered out last series selection: ${lastSelected}`);
+            }
+
+            const randomIndex = Math.floor(Math.random() * availablePool.length);
+            seriesPersonalityKey = availablePool[randomIndex];
+            selectedPersonality = seriesPersonalityKey;
+            sessionStorage.setItem('lastSelectedPersonality', seriesPersonalityKey);
+
+            const profile = personalities[seriesPersonalityKey] || {};
+            console.log('===================================');
+            console.log('🎲 RANDOMIZING SERIES PERSONALITY');
+            console.log(`Difficulty: ${selectedDifficulty}`);
+            console.log(`Series personality: ${seriesPersonalityKey}`);
+            console.log(`Series gemstone: ${profile.stone_english || 'Unknown'}`);
+            console.log('Calls 2 and 3 will reuse this gemstone.');
+            console.log('===================================');
+        }
         
         
         function updateStartButton() {
@@ -1996,6 +2028,19 @@
                 showStatus('Please select Amateur or Pro first', 'error');
                 return;
             }
+
+            if (!seriesPersonalityKey) {
+                chooseSeriesPersonality();
+            } else {
+                selectedPersonality = seriesPersonalityKey;
+                console.log(
+                    `Reusing series personality for Call ${callNumber}: ${selectedPersonality}`
+                );
+            }
+
+            // Series flow: keep the first random gemstone for all 3 calls.
+            startVoiceSession();
+            return;
             
             // Get the pool of personalities for this difficulty
             const pool = selectedDifficulty === 'amateur' ? amateurPersonalities : proPersonalities;
@@ -2259,7 +2304,7 @@ IF YOU FIND YOURSELF ASKING "HOW CAN I HELP YOU?" - YOU ARE WRONG. YOU ARE THE C
                 document.getElementById('voiceSessionArea').classList.add('active');
                 document.getElementById('transcript').innerHTML = '';
                 transcriptEntries = []; // Reset transcript entries for proper ordering
-                document.getElementById('voiceCustomerType').textContent = personalities[selectedPersonality].name;
+                document.getElementById('voiceCustomerType').textContent = getPersonalityLabel(selectedPersonality);
                 
                 sessionStartTime = Date.now();
                 timerInterval = setInterval(() => updateTimer('voiceTimer'), 1000);
@@ -2473,7 +2518,7 @@ IF YOU FIND YOURSELF ASKING "HOW CAN I HELP YOU?" - YOU ARE WRONG. YOU ARE THE C
                     sessionGroup.push({
                         callNumber: callNumber,
                         sessionId: sessionId,
-                        personality: personalities[selectedPersonality] ? personalities[selectedPersonality].name : selectedPersonality,
+                        personality: getPersonalityLabel(selectedPersonality),
                         score: result.score,
                         grade: result.grade || scoreToGrade(result.score),
                         pdfUrl: pdfUrl
@@ -2528,6 +2573,8 @@ IF YOU FIND YOURSELF ASKING "HOW CAN I HELP YOU?" - YOU ARE WRONG. YOU ARE THE C
             document.getElementById('setupCallBadge').style.display = 'none';
             callNumber = 1;
             sessionGroup = [];
+            sessionGroupId = null;
+            seriesPersonalityKey = null;
             selectedDifficulty = null;
             selectedPersonality = null;
             resetCallState();
@@ -2595,6 +2642,21 @@ IF YOU FIND YOURSELF ASKING "HOW CAN I HELP YOU?" - YOU ARE WRONG. YOU ARE THE C
         async function startNextCall() {
             document.getElementById('callSummaryArea').style.display = 'none';
             callNumber++;
+
+            if (!seriesPersonalityKey) {
+                showStatus('Series setup was lost. Start a new 3-call session.', 'error');
+                resetSession();
+                return;
+            }
+
+            selectedPersonality = seriesPersonalityKey;
+
+            const seriesBadge = document.getElementById('setupCallBadge');
+            seriesBadge.textContent = `Call ${callNumber} of ${TOTAL_CALLS}`;
+            seriesBadge.style.display = 'inline-block';
+
+            await startSession();
+            return;
 
             // Pick a new random personality from same difficulty, avoiding repeats where possible
             const poolKey = selectedDifficulty === 'amateur' ? 'amateurPersonalities' : 'proPersonalities';
